@@ -297,13 +297,13 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         foreach (Match match in RazorClassAttributeRegex()
                      .Matches(text))
         {
-            AddClassTokens(classNames, match.Groups["classes"].Value);
+            AddClassTokens(classNames, match.Groups["classes"].ValueSpan);
         }
 
         foreach (Match match in AppendClassLiteralRegex()
                      .Matches(text))
         {
-            AddClassTokens(classNames, match.Groups["classes"].Value);
+            AddClassTokens(classNames, match.Groups["classes"].ValueSpan);
         }
 
         AddGeneralClassStrings(classNames, text);
@@ -1134,14 +1134,9 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         return BuildPrefixedClass(prefix, $"{utility}-{value}");
     }
 
-    private static void AddClassTokens(ISet<string> target, string classList)
+    private static void AddClassTokens(ISet<string> target, ReadOnlySpan<char> value)
     {
-        if (classList.IsNullOrWhiteSpace())
-            return;
-
-        ReadOnlySpan<char> span = classList.AsSpan()
-                                           .Trim();
-
+        ReadOnlySpan<char> span = value.Trim();
         if (span.Length == 0 || span[0] == '@')
             return;
 
@@ -1286,14 +1281,9 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
             target.Add(token.ToString());
     }
 
-    private static void AddCandidateClassString(ISet<string> target, string value)
+    private static void AddCandidateClassString(ISet<string> target, ReadOnlySpan<char> value)
     {
-        if (value.IsNullOrWhiteSpace())
-            return;
-
-        ReadOnlySpan<char> span = value.AsSpan()
-                                       .Trim();
-
+        ReadOnlySpan<char> span = value.Trim();
         if (span.Length == 0 || span[0] == '@')
             return;
 
@@ -1319,17 +1309,17 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         foreach (Match match in VerbatimStringLiteralRegex()
                      .Matches(text))
         {
-            string value = match.Groups["value"]
-                                .Value.Replace("\"\"", "\"", StringComparison.Ordinal);
-            AddCandidateClassString(target, value);
+            ReadOnlySpan<char> value = match.Groups["value"].ValueSpan;
+            AddCandidateClassString(target, value.Contains("\"\"", StringComparison.Ordinal)
+                ? value.ToString().Replace("\"\"", "\"", StringComparison.Ordinal) : value);
         }
 
         foreach (Match match in RegularStringLiteralRegex()
                      .Matches(text))
         {
-            string value = match.Groups["value"]
-                                .Value.Replace("\\\"", "\"", StringComparison.Ordinal);
-            AddCandidateClassString(target, value);
+            ReadOnlySpan<char> value = match.Groups["value"].ValueSpan;
+            AddCandidateClassString(target, value.Contains("\\\"", StringComparison.Ordinal)
+                ? value.ToString().Replace("\\\"", "\"", StringComparison.Ordinal) : value);
         }
     }
 

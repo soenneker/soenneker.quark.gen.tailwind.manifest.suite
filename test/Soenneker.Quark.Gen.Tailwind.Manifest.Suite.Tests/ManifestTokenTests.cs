@@ -11,7 +11,7 @@ public sealed class ManifestTokenTests
     public void RepeatedTokensPreserveSetComparerAndSupportOtherSets()
     {
         var add = typeof(TailwindManifestSuiteGeneratorWriteRunner).GetMethod("AddCandidateClassString", BindingFlags.NonPublic | BindingFlags.Static)!
-            .CreateDelegate<Action<ISet<string>, string>>();
+            .CreateDelegate<Action<ISet<string>, ReadOnlySpan<char>>>();
         foreach (ISet<string> target in new ISet<string>[] { new HashSet<string>(StringComparer.Ordinal), new SortedSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.OrdinalIgnoreCase) })
         {
             add(target, "text-sm p-2 text-sm");
