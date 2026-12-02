@@ -15,9 +15,9 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.0" />
-        <PackageReference Include="Soenneker.Quark.Builders" Version="11.0.388" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.996" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2360" />
+        <PackageReference Include="Soenneker.Quark.Builders" Version="11.0.390" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.998" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2363" />
     </ItemGroup>
     <ItemGroup>
     </ItemGroup>
