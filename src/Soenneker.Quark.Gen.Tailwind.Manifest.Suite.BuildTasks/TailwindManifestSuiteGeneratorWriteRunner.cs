@@ -136,7 +136,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         var tailwindPrefixClasses = 0;
         var componentCodeClasses = 0;
         var razorClasses = 0;
-        Dictionary<string, Type> runtimeRoots = CollectRuntimeFluentRoots();
+        Dictionary<string, Type> runtimeRoots = RuntimeRoots.Value;
 
         const int batchSize = 8;
         var pendingReads = new Task<string?>[batchSize];
@@ -146,11 +146,10 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         async ValueTask ProcessPending()
         {
             // Bound retained source text and overlap reads while preserving processing order.
-            string?[] texts = await Task.WhenAll(pendingReads.AsSpan(0, pendingCount).ToArray()).NoSync();
             for (var index = 0; index < pendingCount; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string? text = texts[index];
+                string? text = await pendingReads[index].NoSync();
                 if (text is null)
                     continue;
                 (string file, bool isRazor) = pendingFiles[index];
@@ -160,6 +159,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
                     ProcessCsFile(file, text, uniqueLines, runtimeRoots, ref tailwindPrefixClasses, ref componentCodeClasses);
             }
             Array.Clear(pendingReads, 0, pendingCount);
+            Array.Clear(pendingFiles, 0, pendingCount);
             pendingCount = 0;
         }
 
@@ -185,7 +185,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         {
             // Observe all in-flight reads even when enumeration or parsing fails.
             if (pendingCount != 0)
-                await Task.WhenAll(pendingReads.AsSpan(0, pendingCount).ToArray()).NoSync();
+                await Task.WhenAll(new ReadOnlySpan<Task>(pendingReads, 0, pendingCount)).NoSync();
         }
 
         var final = new List<string>(uniqueLines);
@@ -236,8 +236,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
     private void ProcessCsFile(string file, string text, HashSet<string> uniqueLines, Dictionary<string, Type> runtimeRoots,
         ref int tailwindPrefixClasses, ref int componentCodeClasses)
     {
-        foreach (Match match in ClassWithAttrRegex()
-                     .Matches(text))
+        for (Match match = ClassWithAttrRegex().Match(text); match.Success; match = match.NextMatch())
         {
             string attrBlob = match.Groups["attr"].Value;
             Match attrMatch = TailwindPrefixArgsRegex()
@@ -259,8 +258,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
             var classNames = new HashSet<string>(StringComparer.Ordinal);
 
-            foreach (Match propMatch in ChainPropRegex()
-                         .Matches(body))
+            for (Match propMatch = ChainPropRegex().Match(body); propMatch.Success; propMatch = propMatch.NextMatch())
             {
                 string typeName = propMatch.Groups["type"].Value;
 
@@ -294,14 +292,12 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
     {
         var classNames = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (Match match in RazorClassAttributeRegex()
-                     .Matches(text))
+        for (Match match = RazorClassAttributeRegex().Match(text); match.Success; match = match.NextMatch())
         {
             AddClassTokens(classNames, match.Groups["classes"].ValueSpan);
         }
 
-        foreach (Match match in AppendClassLiteralRegex()
-                     .Matches(text))
+        for (Match match = AppendClassLiteralRegex().Match(text); match.Success; match = match.NextMatch())
         {
             AddClassTokens(classNames, match.Groups["classes"].ValueSpan);
         }
@@ -322,19 +318,15 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
     private void AddFluentInvocationClasses(string file, string text, Dictionary<string, Type> runtimeRoots, HashSet<string> uniqueLines, ref int count)
     {
         var classNames = new HashSet<string>(StringComparer.Ordinal);
-
+        List<string>? classes = null;
         foreach ((string root, List<ChainSegment> segments, int start) in EnumerateFluentChains(text, runtimeRoots))
         {
             WarnForNonLiteralTokens(file, text, root, segments, start, runtimeRoots, Console.Out);
-
-            if (!TryEvaluateRuntimeChain(runtimeRoots, root, segments, out List<string>? classes, out _))
+            if (!TryEvaluateRuntimeChain(runtimeRoots, root, segments, ref classes, out _))
                 continue;
 
             foreach (string className in classes!)
-            {
-                if (className.HasContent())
-                    classNames.Add(className);
-            }
+                classNames.Add(className);
         }
 
         if (classNames.Count == 0)
@@ -357,18 +349,14 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
                 ParseQuotedTokenLiteral(segment.Args[0]) is not null)
                 continue;
 
-            int line = 1;
-
-            for (var i = 0; i < start; i++)
-            {
-                if (text[i] == '\n')
-                    line++;
-            }
+            int line = 1 + text.AsSpan(0, start).Count('\n');
 
             string expression = segment.Args[0].Trim().Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
             warningWriter.WriteLine($"{file}({line},1): warning QTW001: Tailwind class was not generated because Token({expression}) is not a string literal. Use a literal token or a static Tailwind class backed by CSS variables.");
         }
     }
+
+    private static readonly Lazy<Dictionary<string, Type>> RuntimeRoots = new(CollectRuntimeFluentRoots);
 
     private static Dictionary<string, Type> CollectRuntimeFluentRoots()
     {
@@ -386,10 +374,10 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         return result;
     }
 
-    private static bool TryEvaluateRuntimeChain(Dictionary<string, Type> runtimeRoots, string root, List<ChainSegment> segments, out List<string>? classes,
+    private static bool TryEvaluateRuntimeChain(Dictionary<string, Type> runtimeRoots, string root, List<ChainSegment> segments, ref List<string>? classes,
         out Type? builderType)
     {
-        classes = null;
+        classes?.Clear();
         builderType = null;
 
         if (!TryEvaluateRuntimeChainObject(runtimeRoots, root, segments, out object? value) || value is not ICssBuilder builder)
@@ -398,7 +386,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         builderType = builder.GetType();
 
         string classValue = builder.ToClass();
-        classes = SplitClassList(classValue);
+        SplitClassList(classValue, classes ??= new List<string>());
         return classes.Count > 0;
     }
 
@@ -695,36 +683,19 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         return types.GetValueOrDefault(typeName);
     }
 
-    private static List<string> SplitClassList(string classList)
+    private static void SplitClassList(string classList, List<string> result)
     {
-        var result = new List<string>();
-
-        if (classList.IsNullOrWhiteSpace())
-            return result;
-
-        ReadOnlySpan<char> span = classList.AsSpan();
+        ReadOnlySpan<char> span = classList;
+        var ignored = IgnoredRuntimeClassTokens.GetAlternateLookup<ReadOnlySpan<char>>();
         var i = 0;
-
         while (i < span.Length)
         {
-            while (i < span.Length && char.IsWhiteSpace(span[i]))
-                i++;
-
+            while (i < span.Length && char.IsWhiteSpace(span[i])) i++;
             int start = i;
-
-            while (i < span.Length && !char.IsWhiteSpace(span[i]))
-                i++;
-
-            if (i > start)
-            {
-                string value = span[start..i].ToString();
-
-                if (!IgnoredRuntimeClassTokens.Contains(value))
-                    result.Add(value);
-            }
+            while (i < span.Length && !char.IsWhiteSpace(span[i])) i++;
+            if (i > start && !ignored.Contains(span[start..i]))
+                result.Add(classList.Substring(start, i - start));
         }
-
-        return result;
     }
 
     private static IEnumerable<(string Root, List<ChainSegment> Segments, int Start)> EnumerateFluentChains(string text, Dictionary<string, Type>? runtimeRoots = null)
@@ -903,14 +874,14 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
     private static bool IsExcluded(string fullPath)
     {
-        return ContainsPathSegment(fullPath, "/bin/") || ContainsPathSegment(fullPath, "/obj/") || ContainsPathSegment(fullPath, "/node_modules/") ||
-               ContainsPathSegment(fullPath, "/.git/") || ContainsPathSegment(fullPath, "/tailwind/");
+        return ContainsPathSegment(fullPath, "/bin/", @"\bin\") || ContainsPathSegment(fullPath, "/obj/", @"\obj\") || ContainsPathSegment(fullPath, "/node_modules/", @"\node_modules\") ||
+               ContainsPathSegment(fullPath, "/.git/", @"\.git\") || ContainsPathSegment(fullPath, "/tailwind/", @"\tailwind\");
     }
 
-    private static bool ContainsPathSegment(string path, string normalizedSegment)
+    private static bool ContainsPathSegment(string path, string normalizedSegment, string windowsSegment)
     {
         return path.Contains(normalizedSegment, StringComparison.OrdinalIgnoreCase) ||
-               path.Contains(normalizedSegment.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
+               path.Contains(windowsSegment, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string NormalizeFullPath(string path)
@@ -1306,16 +1277,14 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
     private static void AddGeneralClassStrings(ISet<string> target, string text)
     {
-        foreach (Match match in VerbatimStringLiteralRegex()
-                     .Matches(text))
+        for (Match match = VerbatimStringLiteralRegex().Match(text); match.Success; match = match.NextMatch())
         {
             ReadOnlySpan<char> value = match.Groups["value"].ValueSpan;
             AddCandidateClassString(target, value.Contains("\"\"", StringComparison.Ordinal)
                 ? value.ToString().Replace("\"\"", "\"", StringComparison.Ordinal) : value);
         }
 
-        foreach (Match match in RegularStringLiteralRegex()
-                     .Matches(text))
+        for (Match match = RegularStringLiteralRegex().Match(text); match.Success; match = match.NextMatch())
         {
             ReadOnlySpan<char> value = match.Groups["value"].ValueSpan;
             AddCandidateClassString(target, value.Contains("\\\"", StringComparison.Ordinal)
