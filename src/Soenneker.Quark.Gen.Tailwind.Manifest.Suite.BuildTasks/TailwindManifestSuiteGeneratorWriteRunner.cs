@@ -11,7 +11,6 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,8 +23,6 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
     private const string _suiteManifestFileName = "quark-suite-tailwind-manifest.txt";
     private static readonly string[] _responsivePrefixes = ["", "sm:", "md:", "lg:", "xl:", "2xl:"];
     private static readonly List<string> _emptyArguments = [];
-    private static readonly ConditionalWeakTable<Type, RuntimeMethodCache> _runtimeMethods = new();
-    private static readonly ConditionalWeakTable<Assembly, Dictionary<string, Type>> _runtimeTypes = new();
 
     [GeneratedRegex(
         @"\[(?<attr>[^\]]*TailwindPrefix[^\]]*)\]\s*(?:(?:public|internal|private|protected)\s+)?(?:sealed\s+)?class\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\b(?<after>[^{]*)\{",
@@ -358,21 +355,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
     private static readonly Lazy<Dictionary<string, Type>> RuntimeRoots = new(CollectRuntimeFluentRoots);
 
-    private static Dictionary<string, Type> CollectRuntimeFluentRoots()
-    {
-        var result = new Dictionary<string, Type>(StringComparer.Ordinal);
-        Assembly assembly = typeof(ICssBuilder).Assembly;
-
-        foreach (Type type in assembly.GetExportedTypes())
-        {
-            if (!string.Equals(type.Namespace, "Soenneker.Quark", StringComparison.Ordinal) || type.IsNested)
-                continue;
-
-            result[type.Name] = type;
-        }
-
-        return result;
-    }
+    private static Dictionary<string, Type> CollectRuntimeFluentRoots() => BuilderRegistry.Roots;
 
     private static bool TryEvaluateRuntimeChain(Dictionary<string, Type> runtimeRoots, string root, List<ChainSegment> segments, ref List<string>? classes,
         out Type? builderType)
@@ -466,7 +449,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
         if (segment.Args.Count == 0)
         {
-            Type? nestedType = type.GetNestedType(segment.Name, BindingFlags.Public);
+            Type? nestedType = BuilderRegistry.Methods(type)?.Type.GetNestedType(segment.Name, BindingFlags.Public);
 
             if (nestedType is not null)
             {
@@ -506,8 +489,8 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
     private static bool TryInvokeMethod(object? instance, Type type, ChainSegment segment, BindingFlags bindingFlags, out object? value)
     {
-        RuntimeMethodCache cache = _runtimeMethods.GetValue(type, static key => new RuntimeMethodCache(key));
-        if (!cache.TryGetMethods(segment.Name, segment.Args.Count, (bindingFlags & BindingFlags.Static) != 0, out List<RuntimeMethod>? methods))
+        RuntimeMethodCache? cache = BuilderRegistry.Methods(type);
+        if (cache is null || !cache.TryGetMethods(segment.Name, segment.Args.Count, (bindingFlags & BindingFlags.Static) != 0, out List<RuntimeMethod>? methods))
         {
             value = null;
             return false;
@@ -554,10 +537,11 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
     {
         bool isStatic = (bindingFlags & BindingFlags.Static) != 0;
 
-        for (Type? currentType = type; currentType is not null; currentType = currentType.BaseType)
+        for (Type? currentType = BuilderRegistry.Methods(type)?.Type; currentType is not null; currentType = currentType.BaseType)
         {
-            PropertyInfo? property = currentType.GetProperty(name,
-                bindingFlags | BindingFlags.DeclaredOnly | (isStatic ? BindingFlags.FlattenHierarchy : 0));
+            PropertyInfo? property = isStatic
+                ? currentType.GetProperty(name, BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Static)
+                : currentType.GetProperty(name, BindingFlags.Public | BindingFlags.DeclaredOnly | BindingFlags.Instance);
 
             if (property is not null)
                 return property;
@@ -620,7 +604,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
             startIndex = 3;
         }
 
-        Type? type = FindRuntimeType(typeName, targetType.Assembly);
+        Type? type = BuilderRegistry.Find(typeName, targetType.Assembly);
 
         if (type is null)
             return false;
@@ -632,7 +616,11 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         {
             const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
 
-            PropertyInfo? property = currentType.GetProperty(parts[i], flags);
+            RuntimeMethodCache? cache = BuilderRegistry.Methods(currentType);
+            if (cache is null)
+                return false;
+
+            PropertyInfo? property = cache.Type.GetProperty(parts[i], flags);
 
             if (property?.GetMethod is not null)
             {
@@ -645,7 +633,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
                 continue;
             }
 
-            FieldInfo? field = currentType.GetField(parts[i], flags);
+            FieldInfo? field = cache.Type.GetField(parts[i], flags);
 
             if (field is not null)
             {
@@ -669,18 +657,6 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
         value = current;
         return true;
-    }
-
-    private static Type? FindRuntimeType(string typeName, Assembly assembly)
-    {
-        Dictionary<string, Type> types = _runtimeTypes.GetValue(assembly, static key =>
-        {
-            var result = new Dictionary<string, Type>(StringComparer.Ordinal);
-            foreach (Type type in key.GetExportedTypes())
-                result.TryAdd(type.Name, type);
-            return result;
-        });
-        return types.GetValueOrDefault(typeName);
     }
 
     private static void SplitClassList(string classList, List<string> result)
