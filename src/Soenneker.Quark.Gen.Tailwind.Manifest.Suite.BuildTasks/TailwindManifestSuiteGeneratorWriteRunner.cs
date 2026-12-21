@@ -596,7 +596,7 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         else if (count > 2 && text[parts[0]] is "Soenneker" && text[parts[1]] is "Quark")
             root = 2;
 
-        Type? type = BuilderRegistry.Find(text[parts[root]].ToString(), targetType.Assembly);
+        Type? type = BuilderRegistry.Find(text[parts[root]], targetType.Assembly);
 
         if (type is null)
             return false;
