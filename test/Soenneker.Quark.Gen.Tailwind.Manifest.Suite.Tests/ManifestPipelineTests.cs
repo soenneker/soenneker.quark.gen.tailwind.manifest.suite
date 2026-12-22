@@ -26,6 +26,17 @@ public sealed class ManifestPipelineTests
             for (var i = 1; i <= 17; i++)
                 await File.WriteAllTextAsync(Path.Combine(root, "Input" + i + (i % 2 == 0 ? ".cs" : ".razor")),
                     "var value = Quark.Width.Token(\"[" + i + "px]\"); var other = TextSize.Sm; service.Call(Quark.TextSize.OnHover.Lg).Value;", cancellationToken: cancellationToken).NoSync();
+            await File.WriteAllTextAsync(Path.Combine(root, "Classes.razor"),
+                """
+                <div Class = "px-4 text-blue-500"></div>
+                @code {
+                    void Render() {
+                        AppendClass(ref builder, "mt-6  py-3" );
+                        var normal = "rounded-xl shadow-sm";
+                        var verbatim = @"opacity-75 gap-2";
+                    }
+                }
+                """, cancellationToken: cancellationToken).NoSync();
             Directory.CreateDirectory(Path.Combine(root, "node_modules"));
             await File.WriteAllTextAsync(Path.Combine(root, "node_modules", "Excluded.cs"), "Quark.TextSize.OnHover.Lg;", cancellationToken: cancellationToken).NoSync();
             string output = Path.Combine(root, "manifest.txt");
@@ -38,6 +49,10 @@ public sealed class ManifestPipelineTests
                     throw new Exception("A batched source file was missed.");
             if (!text.Contains("text-sm", StringComparison.Ordinal) || text.Contains("hover:text-lg", StringComparison.Ordinal))
                 throw new Exception("Fluent root filtering changed.");
+
+            foreach (string expected in new[] { "px-4", "text-blue-500", "mt-6", "py-3", "rounded-xl", "shadow-sm", "opacity-75", "gap-2" })
+                if (!text.Contains(expected, StringComparison.Ordinal))
+                    throw new Exception($"Missing Razor class {expected}.");
 
             File.SetLastWriteTimeUtc(output, new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc));
             DateTime timestamp = File.GetLastWriteTimeUtc(output);

@@ -37,16 +37,16 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
         RegexOptions.Singleline)]
     private static partial Regex ChainPropRegex();
 
-    [GeneratedRegex(@"\b(?:class|Class)\s*=\s*""(?<classes>[^""]+)""", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    [GeneratedRegex(@"\b(?:class|Class)\s*=\s*""[^""]+""", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex RazorClassAttributeRegex();
 
-    [GeneratedRegex(@"AppendClass\s*\(\s*ref\s+[A-Za-z_][A-Za-z0-9_]*\s*,\s*""(?<classes>(?:[^""\\]|\\.)*)""\s*\)", RegexOptions.Singleline)]
+    [GeneratedRegex(@"AppendClass\s*\(\s*ref\s+[A-Za-z_][A-Za-z0-9_]*\s*,\s*""(?:[^""\\]|\\.)*""\s*\)", RegexOptions.Singleline)]
     private static partial Regex AppendClassLiteralRegex();
 
-    [GeneratedRegex(@"(?<!@)""(?<value>(?:[^""\\]|\\.)*)""", RegexOptions.Singleline)]
+    [GeneratedRegex(@"(?<!@)""(?:[^""\\]|\\.)*""", RegexOptions.Singleline)]
     private static partial Regex RegularStringLiteralRegex();
 
-    [GeneratedRegex("@\"(?<value>(?:[^\"]|\"\")*)\"", RegexOptions.Singleline)]
+    [GeneratedRegex("@\"(?:[^\"]|\"\")*\"", RegexOptions.Singleline)]
     private static partial Regex VerbatimStringLiteralRegex();
 
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
@@ -289,17 +289,22 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
     {
         var classNames = new HashSet<string>(StringComparer.Ordinal);
 
-        for (Match match = RazorClassAttributeRegex().Match(text); match.Success; match = match.NextMatch())
+        if (text.Contains('"'))
         {
-            AddClassTokens(classNames, match.Groups["classes"].ValueSpan);
-        }
+            foreach (ValueMatch match in RazorClassAttributeRegex().EnumerateMatches(text))
+            {
+                ReadOnlySpan<char> attribute = text.AsSpan(match.Index, match.Length);
+                AddClassTokens(classNames, attribute[(attribute.IndexOf('"') + 1)..^1]);
+            }
 
-        for (Match match = AppendClassLiteralRegex().Match(text); match.Success; match = match.NextMatch())
-        {
-            AddClassTokens(classNames, match.Groups["classes"].ValueSpan);
-        }
+            foreach (ValueMatch match in AppendClassLiteralRegex().EnumerateMatches(text))
+            {
+                ReadOnlySpan<char> call = text.AsSpan(match.Index, match.Length);
+                AddClassTokens(classNames, call[(call.IndexOf('"') + 1)..call.LastIndexOf('"')]);
+            }
 
-        AddGeneralClassStrings(classNames, text);
+            AddGeneralClassStrings(classNames, text);
+        }
 
         if (classNames.Count > 0)
         {
@@ -1246,19 +1251,39 @@ public sealed partial class TailwindManifestSuiteGeneratorWriteRunner : ITailwin
 
     private static void AddGeneralClassStrings(ISet<string> target, string text)
     {
-        for (Match match = VerbatimStringLiteralRegex().Match(text); match.Success; match = match.NextMatch())
+        foreach (ValueMatch match in VerbatimStringLiteralRegex().EnumerateMatches(text))
         {
-            ReadOnlySpan<char> value = match.Groups["value"].ValueSpan;
-            AddCandidateClassString(target, value.Contains("\"\"", StringComparison.Ordinal)
-                ? value.ToString().Replace("\"\"", "\"", StringComparison.Ordinal) : value);
+            ReadOnlySpan<char> value = text.AsSpan(match.Index + 2, match.Length - 3);
+            AddLiteralTokens(target, value, "\"\"");
         }
 
-        for (Match match = RegularStringLiteralRegex().Match(text); match.Success; match = match.NextMatch())
+        foreach (ValueMatch match in RegularStringLiteralRegex().EnumerateMatches(text))
         {
-            ReadOnlySpan<char> value = match.Groups["value"].ValueSpan;
-            AddCandidateClassString(target, value.Contains("\\\"", StringComparison.Ordinal)
-                ? value.ToString().Replace("\\\"", "\"", StringComparison.Ordinal) : value);
+            ReadOnlySpan<char> value = text.AsSpan(match.Index + 1, match.Length - 2);
+            AddLiteralTokens(target, value, "\\\"");
         }
+    }
+
+    private static void AddLiteralTokens(ISet<string> target, ReadOnlySpan<char> value, string escapedQuote)
+    {
+        int index = value.IndexOf(escapedQuote, StringComparison.Ordinal);
+        if (index < 0)
+        {
+            AddCandidateClassString(target, value);
+            return;
+        }
+
+        using var decoded = new PooledStringBuilder(stackalloc char[128]);
+        do
+        {
+            decoded.Append(value[..index]);
+            decoded.Append('"');
+            value = value[(index + escapedQuote.Length)..];
+            index = value.IndexOf(escapedQuote, StringComparison.Ordinal);
+        } while (index >= 0);
+
+        decoded.Append(value);
+        AddCandidateClassString(target, decoded.AsSpan());
     }
 
     private static Dictionary<string, string> ParseArgs(string[] args)
