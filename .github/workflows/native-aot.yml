@@ -37,16 +37,20 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+          # Extract only the ARM64 archive. Installing multiarch zlib can downgrade host libraries.
           source /etc/os-release
-          sudo dpkg --add-architecture arm64
-          sources="$RUNNER_TEMP/native-aot.list"
+          cd "$RUNNER_TEMP"
           for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-security"; do
-            echo "deb [arch=amd64] https://archive.ubuntu.com/ubuntu $suite main universe"
-            echo "deb [arch=arm64] https://ports.ubuntu.com/ubuntu-ports $suite main universe"
-          done > "$sources"
-          options=(-o "Dir::Etc::sourcelist=$sources" -o "Dir::Etc::sourceparts=-")
+            echo "deb [arch=arm64] https://ports.ubuntu.com/ubuntu-ports $suite main"
+          done > arm64.list
+          options=(-o APT::Architecture=arm64 -o "Dir::Etc::sourcelist=$PWD/arm64.list" -o Dir::Etc::sourceparts=-)
           sudo apt-get "${options[@]}" update
-          sudo apt-get "${options[@]}" install -y gcc-aarch64-linux-gnu zlib1g-dev:arm64
+          apt-get "${options[@]}" download zlib1g-dev:arm64
+          dpkg-deb -x zlib1g-dev_*_arm64.deb zlib
+          sudo install -m 644 zlib/usr/lib/aarch64-linux-gnu/libz.a /usr/aarch64-linux-gnu/lib/
       - name: Publish x64 and ARM64 Native AOT executables
         shell: pwsh
         run: |
