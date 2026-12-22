@@ -19,17 +19,12 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            rid: win-x64
-          - os: windows-11-arm
-            rid: win-arm64
-          - os: ubuntu-22.04
-            rid: linux-x64
-          - os: ubuntu-24.04-arm
-            rid: linux-arm64
-          - os: macos-15-intel
-            rid: osx-x64
-          - os: macos-15
-            rid: osx-arm64
+            platform: win
+          - os: ubuntu-latest
+            platform: linux
+          # macos-latest uses ARM64 runners, which frequently run out of capacity.
+          - os: macos-26-intel
+            platform: osx
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -38,18 +33,38 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.101
-      - name: Publish Native AOT executable
-        run: dotnet publish src/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.BuildTasks -c Release -r ${{ matrix.rid }} -o artifacts/native/${{ matrix.rid }}
-      - name: Verify native generator output
+      - name: Install Linux ARM64 cross-compilation tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          source /etc/os-release
+          sudo dpkg --add-architecture arm64
+          sources="$RUNNER_TEMP/native-aot.list"
+          for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-security"; do
+            echo "deb [arch=amd64] https://archive.ubuntu.com/ubuntu $suite main universe"
+            echo "deb [arch=arm64] https://ports.ubuntu.com/ubuntu-ports $suite main universe"
+          done > "$sources"
+          options=(-o "Dir::Etc::sourcelist=$sources" -o "Dir::Etc::sourceparts=-")
+          sudo apt-get "${options[@]}" update
+          sudo apt-get "${options[@]}" install -y gcc-aarch64-linux-gnu zlib1g-dev:arm64
+      - name: Publish x64 and ARM64 Native AOT executables
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            $rid = "${{ matrix.platform }}-$arch"
+            dotnet publish src/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.BuildTasks -c Release -r $rid -o "artifacts/native/$rid"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Verify x64 native generator output
         shell: pwsh
         run: |
           $extension = if ($IsWindows) { ".exe" } else { "" }
-          $env:QUARK_NATIVE_TOOL = Join-Path $PWD "artifacts/native/${{ matrix.rid }}/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.BuildTasks$extension"
+          $env:QUARK_NATIVE_TOOL = Join-Path $PWD "artifacts/native/${{ matrix.platform }}-x64/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.BuildTasks$extension"
           dotnet test --project test/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.Tests -c Release -p:TailwindManifestSuiteUsePrebuiltNativeTools=true -- --treenode-filter "/*/*/NativeExecutableTests/*"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
-          name: native-${{ matrix.rid }}
+          name: native-${{ matrix.platform }}
           path: |
             artifacts/native/
             !artifacts/native/**/*.pdb
