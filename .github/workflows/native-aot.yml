@@ -56,7 +56,11 @@ jobs:
         run: |
           foreach ($arch in 'x64', 'arm64') {
             $rid = "${{ matrix.platform }}-$arch"
-            dotnet publish src/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.BuildTasks -c Release -r $rid -o "artifacts/native/$rid"
+            $publishArgs = @()
+            if ($rid -eq 'linux-arm64') {
+              $publishArgs += '-p:ObjCopyName=aarch64-linux-gnu-objcopy'
+            }
+            dotnet publish src/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.BuildTasks -c Release -r $rid -o "artifacts/native/$rid" @publishArgs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - name: Verify x64 native generator output
