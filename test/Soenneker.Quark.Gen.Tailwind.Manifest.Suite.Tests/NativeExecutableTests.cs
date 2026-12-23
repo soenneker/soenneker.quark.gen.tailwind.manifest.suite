@@ -1,3 +1,8 @@
+using Soenneker.Utils.Path;
+using Soenneker.Utils.Directory.Abstract;
+using Soenneker.Utils.MemoryStream;
+using Microsoft.Extensions.Logging.Abstractions;
+using Soenneker.Utils.File.Abstract;
 using Soenneker.Extensions.ValueTask;
 using Soenneker.Extensions.Task;
 using System;
@@ -11,6 +16,10 @@ namespace Soenneker.Quark.Gen.Tailwind.Manifest.Suite.Tests;
 
 public sealed class NativeExecutableTests
 {
+    private static readonly IDirectoryUtil _directories = new Soenneker.Utils.Directory.DirectoryUtil(new PathUtil(), NullLogger<Soenneker.Utils.Directory.DirectoryUtil>.Instance);
+
+    private static readonly IFileUtil _files = new Soenneker.Utils.File.FileUtil(NullLogger<Soenneker.Utils.File.FileUtil>.Instance, new MemoryStreamUtil());
+
     [Test]
     public async Task Native_executable_generates_expected_output_deterministically(CancellationToken cancellationToken)
     {
@@ -18,10 +27,10 @@ public sealed class NativeExecutableTests
         string? executable = Environment.GetEnvironmentVariable("QUARK_NATIVE_TOOL");
         if (string.IsNullOrEmpty(executable)) { TUnit.Core.Skip.Test("Set QUARK_NATIVE_TOOL to run native integration tests."); return; }
         string directory = Path.Combine(Path.GetTempPath(), "quark native " + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        await _directories.Create(directory, cancellationToken: cancellationToken);
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(directory, "Usage.cs"), "var a = Quark.TextSize.Sm; var b = Quark.Rounded.Top.Xl; var c = Quark.Top.Token(\"[calc(var(--header-height)+1rem)]\"); var d = Quark.TextSize.OnFocusVisible.Sm;", cancellationToken: cancellationToken).NoSync();
+            await _files.Write(Path.Combine(directory, "Usage.cs"), "var a = Quark.TextSize.Sm; var b = Quark.Rounded.Top.Xl; var c = Quark.Top.Token(\"[calc(var(--header-height)+1rem)]\"); var d = Quark.TextSize.OnFocusVisible.Sm;", cancellationToken: cancellationToken).NoSync();
             string output = Path.Combine(directory, "manifest.txt");
             string[] arguments = ["--projectDir", directory, "--manifestOutput", output];
             string[] expectedValues = ["text-sm", "rounded-t-xl", "top-[calc(var(--header-height)+1rem)]", "focus-visible:text-sm"];
@@ -34,12 +43,12 @@ public sealed class NativeExecutableTests
                 if (process.ExitCode != 0) throw new Exception("Native tool failed: " + process.ExitCode);
             }
             await Run().NoSync();
-            string content = await File.ReadAllTextAsync(output, cancellationToken: cancellationToken).NoSync();
+            string content = await _files.Read(output, cancellationToken: cancellationToken).NoSync();
             foreach (string expected in expectedValues)
                 if (!content.Contains(expected, StringComparison.Ordinal)) throw new Exception("Native output is missing " + expected);
             await Run().NoSync();
-            if (await File.ReadAllTextAsync(output, cancellationToken: cancellationToken).NoSync() != content) throw new Exception("Native output changed with identical inputs.");
+            if (await _files.Read(output, cancellationToken: cancellationToken).NoSync() != content) throw new Exception("Native output changed with identical inputs.");
         }
-        finally { Directory.Delete(directory, recursive: true); }
+        finally { await _directories.Delete(directory); }
     }
 }
