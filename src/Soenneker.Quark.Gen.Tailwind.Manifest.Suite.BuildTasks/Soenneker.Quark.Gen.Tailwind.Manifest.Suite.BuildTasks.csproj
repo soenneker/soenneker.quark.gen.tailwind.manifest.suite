@@ -17,7 +17,7 @@
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.1" />
         <PackageReference Include="Soenneker.Quark.Builders" Version="11.0.437" />
         <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1029" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2420" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2421" />
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../Soenneker.Quark.Gen.Tailwind.Manifest.Suite.Generator/Soenneker.Quark.Gen.Tailwind.Manifest.Suite.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
